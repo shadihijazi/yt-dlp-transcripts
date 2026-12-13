@@ -64,3 +64,4 @@ Thumbs.db
 *.csv
 !test_*.csv
 .claude/
+android/app/src/main/python/**/__pycache__/

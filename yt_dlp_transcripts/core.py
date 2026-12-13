@@ -58,8 +58,33 @@ def extract_video_id(url):
     return None
 
 
-def get_video_info(video_url, source_type=None, source_name=None, source_url=None):
-    """Get detailed information about a video including transcript."""
+DEFAULT_LANGUAGES = ['en']
+
+
+def _fetch_transcript(video_id, languages):
+    """Fetch a transcript with youtube-transcript-api (1.x API, falling back to the 0.x one)."""
+    api = YouTubeTranscriptApi()
+    if hasattr(api, 'fetch'):
+        return ' '.join(snippet.text for snippet in api.fetch(video_id, languages=languages))
+    return ' '.join(entry['text'] for entry in YouTubeTranscriptApi.get_transcript(video_id, languages=languages))
+
+
+def _caption_keys(available, languages):
+    """Caption track keys matching the preferred languages, in order (e.g. 'en' matches 'en', 'en-GB', 'a.en')."""
+    keys = []
+    for lang in languages:
+        for key in [lang, f'a.{lang}'] + sorted(k for k in available if k.startswith(f'{lang}-')):
+            if key in available and key not in keys:
+                keys.append(key)
+    return keys
+
+
+def get_video_info(video_url, source_type=None, source_name=None, source_url=None, languages=None):
+    """Get detailed information about a video including transcript.
+
+    languages: preferred transcript languages in order of preference (default: English).
+    """
+    languages = list(languages or DEFAULT_LANGUAGES)
     ydl_opts = {
         'writesubtitles': True,
         'allsubtitles': True,
@@ -68,6 +93,7 @@ def get_video_info(video_url, source_type=None, source_name=None, source_url=Non
         'quiet': True,
         'no_warnings': True,
         'skip_download': True,
+        'ignore_no_formats_error': True,  # metadata only; don't fail when no playable formats are returned
     }
     
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -80,15 +106,14 @@ def get_video_info(video_url, source_type=None, source_name=None, source_url=Non
             
             # Method 1: Try youtube-transcript-api first (usually better formatting)
             try:
-                transcript = YouTubeTranscriptApi.get_transcript(video_id)
-                transcript_text = ' '.join([entry['text'] for entry in transcript])
+                transcript_text = _fetch_transcript(video_id, languages)
                 print(f"  ✓ Transcript obtained via API")
             except Exception as e:
                 # Method 2: Fallback to yt-dlp's subtitle extraction
                 try:
                     if 'subtitles' in info:
                         # Try to get English subtitles
-                        for lang in ['en', 'en-US', 'en-GB', 'a.en']:
+                        for lang in _caption_keys(info['subtitles'], languages):
                             if lang in info['subtitles']:
                                 # Get the subtitle URL and download it
                                 subtitle_info = info['subtitles'][lang]
@@ -140,7 +165,7 @@ def get_video_info(video_url, source_type=None, source_name=None, source_url=Non
                     
                     # Method 3: Try automatic captions if no manual subtitles
                     if not transcript_text and 'automatic_captions' in info:
-                        for lang in ['en', 'en-US', 'en-GB', 'a.en']:
+                        for lang in _caption_keys(info['automatic_captions'], languages):
                             if lang in info['automatic_captions']:
                                 caption_info = info['automatic_captions'][lang]
                                 if caption_info and len(caption_info) > 0:
@@ -219,7 +244,7 @@ def get_video_info(video_url, source_type=None, source_name=None, source_url=Non
             return None
 
 
-def process_single_video(video_url, output_file):
+def process_single_video(video_url, output_file, languages=None):
     """Process a single video."""
     video_id = extract_video_id(video_url)
     if not video_id:
@@ -238,7 +263,7 @@ def process_single_video(video_url, output_file):
         return
     
     print(f"Processing video: {video_url}")
-    video_info = get_video_info(video_url)
+    video_info = get_video_info(video_url, languages=languages)
     
     if video_info:
         # Write to CSV
@@ -254,7 +279,7 @@ def process_single_video(video_url, output_file):
             print(f"✓ Successfully processed: {video_info['title']}")
 
 
-def process_playlist(playlist_url, output_file):
+def process_playlist(playlist_url, output_file, languages=None):
     """Process all videos in a playlist."""
     print(f"Processing playlist: {playlist_url}")
     
@@ -307,7 +332,8 @@ def process_playlist(playlist_url, output_file):
             video_url,
             source_type='playlist',
             source_name=playlist_title,
-            source_url=playlist_url
+            source_url=playlist_url,
+            languages=languages
         )
         
         if video_info:
@@ -324,7 +350,7 @@ def process_playlist(playlist_url, output_file):
                 print(f"  ✓ Successfully saved")
 
 
-def process_channel(channel_url, output_file, mode='videos'):
+def process_channel(channel_url, output_file, mode='videos', languages=None):
     """Process all videos or all playlists from a channel."""
     if mode == 'videos':
         # Ensure we're on the videos tab
@@ -355,20 +381,20 @@ def process_channel(channel_url, output_file, mode='videos'):
             
             if mode == 'videos':
                 print(f"Found {len(entries)} videos")
-                process_channel_videos(entries, channel_url, output_file)
+                process_channel_videos(entries, channel_url, output_file, languages=languages)
             else:
                 print(f"Found {len(entries)} playlists")
                 for i, playlist in enumerate(entries, 1):
                     playlist_url = playlist.get('url')
                     playlist_title = playlist.get('title', 'Unknown Playlist')
                     print(f"\n[{i}/{len(entries)}] Processing playlist: {playlist_title}")
-                    process_playlist(playlist_url, output_file)
+                    process_playlist(playlist_url, output_file, languages=languages)
                     
         except Exception as e:
             print(f"Error processing channel: {str(e)}")
 
 
-def process_channel_videos(videos, channel_url, output_file):
+def process_channel_videos(videos, channel_url, output_file, languages=None):
     """Process a list of video entries from a channel."""
     # Check for already processed videos
     processed_videos = set()
@@ -392,7 +418,8 @@ def process_channel_videos(videos, channel_url, output_file):
         video_info = get_video_info(
             video_url,
             source_type='channel',
-            source_url=channel_url
+            source_url=channel_url,
+            languages=languages
         )
         
         if video_info:
@@ -439,7 +466,8 @@ def detect_url_type(url):
 @click.command()
 @click.option('--url', '-u', required=True, help='YouTube URL (auto-detects type: video, playlist, channel, or channel playlists)')
 @click.option('--output', '-o', default='video_info.csv', help='Output CSV file (default: video_info.csv)')
-def main(url, output):
+@click.option('--lang', '-l', 'languages', multiple=True, help='Preferred transcript language, repeatable in order of preference (default: en). Example: -l ar -l en')
+def main(url, output, languages):
     """
     Download YouTube content information and transcripts.
     
@@ -459,15 +487,16 @@ def main(url, output):
     
     url_type = detect_url_type(url)
     print(f"Detected URL type: {url_type}")
+    kwargs = {'languages': list(languages)} if languages else {}
     
     if url_type == 'video':
-        process_single_video(url, output)
+        process_single_video(url, output, **kwargs)
     elif url_type == 'playlist':
-        process_playlist(url, output)
+        process_playlist(url, output, **kwargs)
     elif url_type == 'channel_videos':
-        process_channel(url, output, mode='videos')
+        process_channel(url, output, mode='videos', **kwargs)
     elif url_type == 'channel_playlists':
-        process_channel(url, output, mode='playlists')
+        process_channel(url, output, mode='playlists', **kwargs)
     else:
         print(f"Error: Could not determine URL type for: {url}")
         print("Supported URL formats:")

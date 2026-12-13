@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Transcripts</string>
+    <string name="share_target">Get transcript</string>
+    <string name="url_label">YouTube link</string>
+    <string name="paste">Paste</string>
+    <string name="languages_label">Transcript languages</string>
+    <string name="languages_hint">In order of preference, e.g. ar, en</string>
+    <string name="get_transcripts">Get transcripts</string>
+    <string name="stop">Stop</string>
+    <string name="library">Library</string>
+    <string name="empty_library">Paste a link to a video, playlist or channel, or share one from the YouTube app.</string>
+    <string name="counts">%1$d videos, %2$d with transcripts</string>
+    <string name="type_video">Video</string>
+    <string name="type_playlist">Playlist</string>
+    <string name="type_channel_videos">Channel videos</string>
+    <string name="type_channel_playlists">Channel playlists</string>
+    <string name="type_unknown">Not a supported YouTube link</string>
+    <string name="progress">Video %1$d of %2$d</string>
+    <string name="working">Working…</string>
+    <string name="starting">Starting…</string>
+    <string name="stopped">Stopped. Run it again to resume.</string>
+    <string name="failed">Something went wrong. See the log.</string>
+    <string name="done">Done</string>
+    <string name="finished">Finished: %1$s</string>
+    <string name="show_log">Show log</string>
+    <string name="hide_log">Hide log</string>
+    <string name="channel_jobs">Transcript jobs</string>
+    <string name="back">Back</string>
+    <string name="update">Fetch new videos</string>
+    <string name="export_csv">Save CSV</string>
+    <string name="share">Share</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete_title">Delete this item?</string>
+    <string name="delete_body">Its saved transcripts and CSV will be removed from the app.</string>
+    <string name="search">Search titles and transcripts</string>
+    <string name="has_transcript">Transcript available</string>
+    <string name="no_transcript">No transcript</string>
+    <string name="no_transcript_body">No transcript was found in the chosen languages.</string>
+    <string name="copy">Copy transcript</string>
+    <string name="open_youtube">Open in YouTube</string>
+    <string name="views">%1$s views</string>
+    <string name="show_description">Show description</string>
+    <string name="hide_description">Hide description</string>
+</resources>

@@ -2,6 +2,20 @@
 
 A powerful Python tool for extracting video information and transcripts from YouTube videos, playlists, channels, and channel playlists. Built on top of `yt-dlp` and `youtube-transcript-api`.
 
+## Android app
+
+This fork adds an Android app (`android/`) that runs the same Python package on the phone through [Chaquopy](https://chaquo.com/chaquopy/), so there is no server in between.
+
+- Paste a link, or share one from the YouTube app, and it fetches the video, playlist, channel videos or channel playlists
+- Transcript languages in order of preference (for example `ar, en`)
+- Runs in the background with a progress notification and a Stop button; running the same link again resumes and picks up new videos
+- Library of past runs, search across titles and transcripts, read, copy or share a transcript, save or share the CSV
+- English and Arabic interface
+
+**Install:** download `Transcripts.apk` from the [latest release](../../releases/tag/latest) on your phone and open it (allow installs from your browser when asked). GitHub Actions rebuilds it on every push to `main` and weekly, so it always carries the newest yt-dlp.
+
+**Build locally:** `cd android && ./gradlew assembleRelease` (needs JDK 17+, the Android SDK and Python 3.13 on the path).
+
 ## Features
 
 - 📹 **Single Video Processing** - Extract metadata and transcripts from individual YouTube videos
@@ -50,6 +64,7 @@ yt-dlp-transcripts -u "https://www.youtube.com/@channelname/playlists" -o output
 |--------|-------|-------------|---------|
 | `--url` | `-u` | YouTube URL (auto-detects type) | `https://youtube.com/...` |
 | `--output` | `-o` | Output CSV file path | `output.csv` |
+| `--lang` | `-l` | Preferred transcript language, repeatable in order of preference (default `en`) | `-l ar -l en` |
 | `--help` | | Show help message | (flag, no value) |
 
 ## Output Format

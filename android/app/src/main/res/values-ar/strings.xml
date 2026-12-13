@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">النصوص</string>
+    <string name="share_target">استخرج النص</string>
+    <string name="url_label">رابط يوتيوب</string>
+    <string name="paste">لصق</string>
+    <string name="languages_label">لغات النص</string>
+    <string name="languages_hint">بحسب الأفضلية، مثل: ar, en</string>
+    <string name="get_transcripts">استخرج النصوص</string>
+    <string name="stop">إيقاف</string>
+    <string name="library">المكتبة</string>
+    <string name="empty_library">الصق رابط مقطع أو قائمة تشغيل أو قناة، أو شاركه من تطبيق يوتيوب.</string>
+    <string name="counts">%1$d مقطعًا، منها %2$d بنص</string>
+    <string name="type_video">مقطع</string>
+    <string name="type_playlist">قائمة تشغيل</string>
+    <string name="type_channel_videos">مقاطع القناة</string>
+    <string name="type_channel_playlists">قوائم القناة</string>
+    <string name="type_unknown">ليس رابط يوتيوب مدعومًا</string>
+    <string name="progress">المقطع %1$d من %2$d</string>
+    <string name="working">جارٍ العمل…</string>
+    <string name="starting">يبدأ…</string>
+    <string name="stopped">توقف. شغّله ثانية ليكمل من حيث انتهى.</string>
+    <string name="failed">حدث خطأ. راجع السجل.</string>
+    <string name="done">تم</string>
+    <string name="finished">انتهى: %1$s</string>
+    <string name="show_log">أظهر السجل</string>
+    <string name="hide_log">أخفِ السجل</string>
+    <string name="channel_jobs">مهام النصوص</string>
+    <string name="back">رجوع</string>
+    <string name="update">اجلب المقاطع الجديدة</string>
+    <string name="export_csv">احفظ ملف CSV</string>
+    <string name="share">مشاركة</string>
+    <string name="delete">حذف</string>
+    <string name="cancel">إلغاء</string>
+    <string name="delete_title">أتحذف هذا العنصر؟</string>
+    <string name="delete_body">ستُزال نصوصه المحفوظة وملف CSV من التطبيق.</string>
+    <string name="search">ابحث في العناوين والنصوص</string>
+    <string name="has_transcript">النص متاح</string>
+    <string name="no_transcript">لا نص</string>
+    <string name="no_transcript_body">لم يُعثر على نص باللغات المختارة.</string>
+    <string name="copy">انسخ النص</string>
+    <string name="open_youtube">افتح في يوتيوب</string>
+    <string name="views">%1$s مشاهدة</string>
+    <string name="show_description">أظهر الوصف</string>
+    <string name="hide_description">أخفِ الوصف</string>
+</resources>

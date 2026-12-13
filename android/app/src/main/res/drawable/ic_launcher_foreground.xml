@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- speech-bubble screen with a play mark and three lines of text -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,32h48a6,6 0 0 1 6,6v28a6,6 0 0 1 -6,6H50l-10,9v-9H30a6,6 0 0 1 -6,-6V38a6,6 0 0 1 6,-6z"/>
+    <path android:fillColor="#E53935" android:pathData="M34,42l10,6 -10,6z"/>
+    <path android:fillColor="#37474F" android:pathData="M50,42h26v3H50zM50,48h22v3H50zM50,54h26v3H50zM34,61h38v3H34z"/>
+</vector>

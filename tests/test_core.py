@@ -96,8 +96,8 @@ class TestGetVideoInfo:
         }
         
         # Mock transcript API
-        mock_transcript_api.get_transcript.return_value = [
-            {'text': 'Hello'}, {'text': 'World'}
+        mock_transcript_api.return_value.fetch.return_value = [
+            MagicMock(text='Hello'), MagicMock(text='World')
         ]
         
         result = get_video_info("https://www.youtube.com/watch?v=test_id")
@@ -123,13 +123,27 @@ class TestGetVideoInfo:
             'channel_id': 'channel_123'
         }
         
-        with patch('yt_dlp_transcripts.core.YouTubeTranscriptApi.get_transcript') as mock_transcript:
+        with patch('yt_dlp_transcripts.core.YouTubeTranscriptApi.fetch') as mock_transcript:
             mock_transcript.side_effect = Exception("No transcript")
             
             result = get_video_info("https://www.youtube.com/watch?v=test_id")
             
             assert result['video_id'] == 'test_id'
             assert result['transcript'] == ""  # Empty when no transcript
+
+
+class TestCaptionKeys:
+    """Test caption language matching"""
+
+    def test_default_english_variants(self):
+        from yt_dlp_transcripts.core import _caption_keys
+        available = {'en-GB': [], 'fr': [], 'en': [], 'a.en': []}
+        assert _caption_keys(available, ['en']) == ['en', 'a.en', 'en-GB']
+
+    def test_preference_order(self):
+        from yt_dlp_transcripts.core import _caption_keys
+        available = {'en': [], 'ar': [], 'ar-SA': []}
+        assert _caption_keys(available, ['ar', 'en']) == ['ar', 'ar-SA', 'en']
 
 
 class TestCLI:
@@ -187,6 +201,12 @@ class TestCLI:
         assert "Detected URL type: channel_playlists" in result.output
         mock_process.assert_called_once_with('https://www.youtube.com/@channel/playlists', 'test.csv', mode='playlists')
     
+    @patch('yt_dlp_transcripts.core.process_single_video')
+    def test_cli_languages(self, mock_process):
+        runner = CliRunner()
+        runner.invoke(main, ['-u', 'https://youtu.be/abcdefghijk', '-o', 'x.csv', '-l', 'ar', '-l', 'en'])
+        mock_process.assert_called_once_with('https://youtu.be/abcdefghijk', 'x.csv', languages=['ar', 'en'])
+
     def test_cli_unknown_url(self):
         runner = CliRunner()
         result = runner.invoke(main, [
