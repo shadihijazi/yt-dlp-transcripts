@@ -43,4 +43,19 @@
     <string name="views">%1$s views</string>
     <string name="show_description">Show description</string>
     <string name="hide_description">Hide description</string>
+    <string name="more">More options</string>
+    <string name="text_view">Text</string>
+    <string name="timed_view">Timed (SRT)</string>
+    <string name="copy_srt">Copy SRT</string>
+    <string name="share_text">Share text</string>
+    <string name="share_csv">Share CSV</string>
+    <string name="share_srt">Share SRT file</string>
+    <string name="save_srt">Save SRT file</string>
+    <string name="save_srt_zip">Save all SRT files (ZIP)</string>
+    <string name="share_srt_zip">Share all SRT files (ZIP)</string>
+    <string name="refetch">Fetch everything again</string>
+    <string name="refetch_title">Fetch everything again?</string>
+    <string name="refetch_body">Every video is downloaded again with timings, in your current languages. The saved list is replaced as it goes.</string>
+    <string name="no_timings">This video was fetched before timings were saved, so there is no SRT yet. Use Fetch everything again on the list.</string>
+    <string name="missing_timings">%1$d videos were fetched before timings were saved. Use Fetch everything again in the menu to get their SRT.</string>
 </resources>

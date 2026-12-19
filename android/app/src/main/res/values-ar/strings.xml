@@ -43,4 +43,19 @@
     <string name="views">%1$s مشاهدة</string>
     <string name="show_description">أظهر الوصف</string>
     <string name="hide_description">أخفِ الوصف</string>
+    <string name="more">خيارات أخرى</string>
+    <string name="text_view">نص</string>
+    <string name="timed_view">بتوقيت (SRT)</string>
+    <string name="copy_srt">انسخ SRT</string>
+    <string name="share_text">شارك النص</string>
+    <string name="share_csv">شارك ملف CSV</string>
+    <string name="share_srt">شارك ملف SRT</string>
+    <string name="save_srt">احفظ ملف SRT</string>
+    <string name="save_srt_zip">احفظ كل ملفات SRT (ZIP)</string>
+    <string name="share_srt_zip">شارك كل ملفات SRT (ZIP)</string>
+    <string name="refetch">اجلب كل شيء من جديد</string>
+    <string name="refetch_title">أتجلب كل شيء من جديد؟</string>
+    <string name="refetch_body">يُنزَّل كل مقطع ثانية مع توقيته، باللغات المختارة الآن. وتحل القائمة الجديدة محل المحفوظة أولًا بأول.</string>
+    <string name="no_timings">جُلب هذا المقطع قبل أن يحفظ التطبيق التوقيت، فلا ملف SRT له بعد. اختر \"اجلب كل شيء من جديد\" من القائمة.</string>
+    <string name="missing_timings">%1$d مقطعًا جُلبت قبل حفظ التوقيت. اختر \"اجلب كل شيء من جديد\" من القائمة لتحصل على ملفات SRT.</string>
 </resources>

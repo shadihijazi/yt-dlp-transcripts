@@ -10,6 +10,7 @@ This fork adds an Android app (`android/`) that runs the same Python package on 
 - Transcript languages in order of preference (for example `ar, en`)
 - Runs in the background with a progress notification and a Stop button; running the same link again resumes and picks up new videos
 - Library of past runs, search across titles and transcripts, read, copy or share a transcript, save or share the CSV
+- SRT subtitles: a timed view where each timestamp opens the video at that moment, copy, share or save one video's `.srt`, or save or share every `.srt` in a list as one ZIP
 - English and Arabic interface
 
 **Install:** download `Transcripts.apk` from the [latest release](../../releases/tag/latest) on your phone and open it (allow installs from your browser when asked). GitHub Actions rebuilds it on every push to `main` and weekly, so it always carries the newest yt-dlp.
@@ -64,6 +65,7 @@ yt-dlp-transcripts -u "https://www.youtube.com/@channelname/playlists" -o output
 |--------|-------|-------------|---------|
 | `--url` | `-u` | YouTube URL (auto-detects type) | `https://youtube.com/...` |
 | `--output` | `-o` | Output CSV file path | `output.csv` |
+| `--srt-dir` | | Also write each transcript as a timed `.srt` file (`<title> [<video_id>].srt`) in this folder | `--srt-dir subs` |
 | `--lang` | `-l` | Preferred transcript language, repeatable in order of preference (default `en`) | `-l ar -l en` |
 | `--help` | | Show help message | (flag, no value) |
 
@@ -77,6 +79,7 @@ The tool exports data to CSV with the following fields:
 - `url` - Video URL
 - `description` - Video description
 - `transcript` - Full video transcript (when available)
+- `transcript_srt` - The same transcript as SubRip (SRT) subtitles with timings
 - `upload_date` - Upload date (YYYYMMDD format)
 - `duration` - Video duration in seconds
 - `view_count` - Number of views

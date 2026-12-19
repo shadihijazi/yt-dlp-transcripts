@@ -5,7 +5,10 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 fun python(context: Context): Python {
     if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
@@ -23,7 +26,31 @@ data class Video(
     val views: Long,
     val channel: String,
     val source: String,
-)
+    val srt: String,
+) {
+    /** Same name the CLI gives with --srt-dir: '<title> [<id>].srt'. */
+    val srtFileName: String
+        get() {
+            val safe = title.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim(' ', '.').take(80)
+            return if (safe.isEmpty()) "$id.srt" else "$safe [$id].srt"
+        }
+
+    /** Timed cues parsed back from the SRT, for the timed view. */
+    fun cues(): List<Cue> = srt.split(Regex("\\r?\\n\\r?\\n")).mapNotNull { block ->
+        val lines = block.trim().lines()
+        val time = lines.getOrNull(1)?.let { Regex("(\\d+):(\\d+):(\\d+),(\\d+) -->").find(it) } ?: return@mapNotNull null
+        val (h, m, sec, ms) = time.destructured
+        Cue(h.toLong() * 3600 + m.toLong() * 60 + sec.toLong() + ms.toLong() / 1000.0, lines.drop(2).joinToString(" "))
+    }
+}
+
+data class Cue(val start: Double, val text: String) {
+    val label: String
+        get() {
+            val t = start.toLong()
+            return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t % 3600 / 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
+        }
+}
 
 /** One URL processed into one CSV. Re-running the same URL resumes into the same file, as the CLI does. */
 data class Job(val id: String, val url: String, val type: String, val languages: String, val created: Long, val csv: File) {
@@ -39,7 +66,24 @@ data class Job(val id: String, val url: String, val type: String, val languages:
             views = it["view_count"]?.toDoubleOrNull()?.toLong() ?: 0,
             channel = it["channel"].orEmpty(),
             source = it["playlist_name"].orEmpty(),
+            srt = it["transcript_srt"].orEmpty(),
         )
+    }
+
+    /** Every video's SRT in one ZIP. Returns how many files went in. */
+    fun writeSrtZip(out: OutputStream): Int {
+        val used = mutableSetOf<String>()
+        var count = 0
+        ZipOutputStream(out).use { zip ->
+            for (v in videos().filter { it.srt.isNotBlank() }) {
+                if (!used.add(v.srtFileName)) continue
+                zip.putNextEntry(ZipEntry(v.srtFileName))
+                zip.write(v.srt.toByteArray())
+                zip.closeEntry()
+                count++
+            }
+        }
+        return count
     }
 }
 

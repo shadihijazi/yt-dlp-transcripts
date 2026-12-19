@@ -13,6 +13,7 @@ import click
 from urllib.parse import urlparse, parse_qs
 import re
 import requests
+import html
 import json
 import xml.etree.ElementTree as ET
 
@@ -62,11 +63,78 @@ DEFAULT_LANGUAGES = ['en']
 
 
 def _fetch_transcript(video_id, languages):
-    """Fetch a transcript with youtube-transcript-api (1.x API, falling back to the 0.x one)."""
+    """Fetch timed cues [(start, duration, text)] with youtube-transcript-api (1.x API, falling back to 0.x)."""
     api = YouTubeTranscriptApi()
     if hasattr(api, 'fetch'):
-        return ' '.join(snippet.text for snippet in api.fetch(video_id, languages=languages))
-    return ' '.join(entry['text'] for entry in YouTubeTranscriptApi.get_transcript(video_id, languages=languages))
+        return [(s.start, s.duration, s.text) for s in api.fetch(video_id, languages=languages)]
+    return [(e['start'], e['duration'], e['text']) for e in YouTubeTranscriptApi.get_transcript(video_id, languages=languages)]
+
+
+def _clean(text):
+    return ' '.join((text or '').split())
+
+
+def _parse_captions(content, ext):
+    """Timed cues [(start, duration, text)] from a YouTube caption file (json3, srv1, srv2 or srv3)."""
+    cues = []
+    if ext == 'json3':
+        for event in json.loads(content).get('events', []):
+            text = _clean(''.join(seg.get('utf8', '') for seg in event.get('segs', [])))
+            if text:
+                cues.append((event.get('tStartMs', 0) / 1000, event.get('dDurationMs', 0) / 1000, text))
+    else:
+        root = ET.fromstring(content)
+        for elem in root.iter():
+            if elem.tag not in ('text', 'p'):
+                continue
+            text = _clean(html.unescape(''.join(elem.itertext())))
+            if not text:
+                continue
+            if 'start' in elem.attrib:  # srv1: seconds
+                start, dur = float(elem.get('start', 0)), float(elem.get('dur', 0))
+            else:  # srv2/srv3: milliseconds
+                start, dur = float(elem.get('t', 0)) / 1000, float(elem.get('d', 0)) / 1000
+            cues.append((start, dur, text))
+    return cues
+
+
+def _srt_time(seconds):
+    ms = int(round(max(seconds, 0) * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def cues_to_srt(cues):
+    """SubRip text from timed cues. A cue ends where the next begins, so rolling auto-captions don't overlap."""
+    cues = [(float(start), float(dur), _clean(text)) for start, dur, text in cues if _clean(text)]
+    blocks = []
+    for i, (start, dur, text) in enumerate(cues):
+        end = start + (dur if dur > 0 else 2)
+        if i + 1 < len(cues) and start < cues[i + 1][0] < end:
+            end = cues[i + 1][0]
+        blocks.append(f"{i + 1}\n{_srt_time(start)} --> {_srt_time(end)}\n{text}\n")
+    return '\n'.join(blocks)
+
+
+def _cues_from_tracks(tracks, languages):
+    """Download the first usable caption track in the preferred languages. Returns (cues, lang, ext)."""
+    preferred_formats = ['json3', 'srv1', 'srv2', 'srv3']
+    for lang in _caption_keys(tracks, languages):
+        for track in sorted(tracks.get(lang) or [], key=lambda t: preferred_formats.index(t['ext'])
+                            if t.get('ext') in preferred_formats else 999):
+            if 'url' not in track or track.get('ext') not in preferred_formats:
+                continue  # vtt entries are often HLS manifests
+            try:
+                resp = requests.get(track['url'], timeout=10)
+                if resp.status_code == 200:
+                    cues = _parse_captions(resp.text, track['ext'])
+                    if cues:
+                        return cues, lang, track['ext']
+            except Exception:
+                continue
+    return [], None, None
 
 
 def _caption_keys(available, languages):
@@ -102,127 +170,36 @@ def get_video_info(video_url, source_type=None, source_name=None, source_url=Non
             video_id = info.get('id')
             
             # Get transcript - try multiple methods
-            transcript_text = ""
-            
+            cues = []
+
             # Method 1: Try youtube-transcript-api first (usually better formatting)
             try:
-                transcript_text = _fetch_transcript(video_id, languages)
+                cues = _fetch_transcript(video_id, languages)
                 print(f"  ✓ Transcript obtained via API")
-            except Exception as e:
-                # Method 2: Fallback to yt-dlp's subtitle extraction
+            except Exception:
+                # Method 2: yt-dlp's manual subtitles, then Method 3: automatic captions
                 try:
-                    if 'subtitles' in info:
-                        # Try to get English subtitles
-                        for lang in _caption_keys(info['subtitles'], languages):
-                            if lang in info['subtitles']:
-                                # Get the subtitle URL and download it
-                                subtitle_info = info['subtitles'][lang]
-                                if subtitle_info and len(subtitle_info) > 0:
-                                    # yt-dlp provides subtitle data in various formats
-                                    # Prefer json3, srv1, or vtt formats (skip hls manifests)
-                                    preferred_formats = ['json3', 'srv1', 'srv2', 'srv3', 'vtt']
-                                    
-                                    # Sort subtitle_info to prioritize preferred formats
-                                    sorted_subs = sorted(subtitle_info, 
-                                                       key=lambda x: preferred_formats.index(x.get('ext', 'other')) 
-                                                       if x.get('ext') in preferred_formats else 999)
-                                    
-                                    for sub in sorted_subs:
-                                        if 'url' in sub and sub.get('ext') != 'vtt':  # Skip HLS manifests
-                                            try:
-                                                resp = requests.get(sub['url'], timeout=10)
-                                                if resp.status_code == 200:
-                                                    content = resp.text
-                                                    
-                                                    # Handle JSON format (json3)
-                                                    if sub.get('ext') == 'json3':
-                                                        data = json.loads(content)
-                                                        if 'events' in data:
-                                                            text_parts = []
-                                                            for event in data['events']:
-                                                                if 'segs' in event:
-                                                                    for seg in event['segs']:
-                                                                        if 'utf8' in seg:
-                                                                            text_parts.append(seg['utf8'])
-                                                            transcript_text = ' '.join(text_parts)
-                                                    
-                                                    # Handle SRV format (srv1, srv2, srv3)
-                                                    elif sub.get('ext') in ['srv1', 'srv2', 'srv3']:
-                                                        root = ET.fromstring(content)
-                                                        text_parts = []
-                                                        for text_elem in root.findall('.//text'):
-                                                            if text_elem.text:
-                                                                text_parts.append(text_elem.text)
-                                                        transcript_text = ' '.join(text_parts)
-                                                    
-                                                    if transcript_text:
-                                                        print(f"  ✓ Transcript obtained via yt-dlp subtitles ({lang}, {sub.get('ext')})")
-                                                        break
-                                            except Exception as e:
-                                                continue
-                                    if transcript_text:
-                                        break
-                    
-                    # Method 3: Try automatic captions if no manual subtitles
-                    if not transcript_text and 'automatic_captions' in info:
-                        for lang in _caption_keys(info['automatic_captions'], languages):
-                            if lang in info['automatic_captions']:
-                                caption_info = info['automatic_captions'][lang]
-                                if caption_info and len(caption_info) > 0:
-                                    # Use same logic as subtitles
-                                    preferred_formats = ['json3', 'srv1', 'srv2', 'srv3', 'vtt']
-                                    sorted_caps = sorted(caption_info, 
-                                                       key=lambda x: preferred_formats.index(x.get('ext', 'other')) 
-                                                       if x.get('ext') in preferred_formats else 999)
-                                    
-                                    for cap in sorted_caps:
-                                        if 'url' in cap and cap.get('ext') != 'vtt':
-                                            try:
-                                                resp = requests.get(cap['url'], timeout=10)
-                                                if resp.status_code == 200:
-                                                    content = resp.text
-                                                    
-                                                    # Handle JSON format (json3)
-                                                    if cap.get('ext') == 'json3':
-                                                        data = json.loads(content)
-                                                        if 'events' in data:
-                                                            text_parts = []
-                                                            for event in data['events']:
-                                                                if 'segs' in event:
-                                                                    for seg in event['segs']:
-                                                                        if 'utf8' in seg:
-                                                                            text_parts.append(seg['utf8'])
-                                                            transcript_text = ' '.join(text_parts)
-                                                    
-                                                    # Handle SRV format (srv1, srv2, srv3)
-                                                    elif cap.get('ext') in ['srv1', 'srv2', 'srv3']:
-                                                        root = ET.fromstring(content)
-                                                        text_parts = []
-                                                        for text_elem in root.findall('.//text'):
-                                                            if text_elem.text:
-                                                                text_parts.append(text_elem.text)
-                                                        transcript_text = ' '.join(text_parts)
-                                                    
-                                                    if transcript_text:
-                                                        print(f"  ✓ Transcript obtained via auto-captions ({lang}, {cap.get('ext')})")
-                                                        break
-                                            except Exception as e:
-                                                continue
-                                    if transcript_text:
-                                        break
-                    
-                    if not transcript_text:
+                    cues, lang, ext = _cues_from_tracks(info.get('subtitles') or {}, languages)
+                    if cues:
+                        print(f"  ✓ Transcript obtained via yt-dlp subtitles ({lang}, {ext})")
+                    else:
+                        cues, lang, ext = _cues_from_tracks(info.get('automatic_captions') or {}, languages)
+                        if cues:
+                            print(f"  ✓ Transcript obtained via auto-captions ({lang}, {ext})")
+                    if not cues:
                         print(f"  Note: No transcript available for {video_id}")
-                        
-                except Exception as fallback_error:
+                except Exception:
                     print(f"  Note: Could not extract transcript for {video_id}")
-            
+
+            transcript_text = ' '.join(_clean(text) for _, _, text in cues if _clean(text))
+
             result = {
                 'video_id': video_id,
                 'title': info.get('title', ''),
                 'url': f"https://www.youtube.com/watch?v={video_id}",
                 'description': info.get('description', ''),
                 'transcript': transcript_text,
+                'transcript_srt': cues_to_srt(cues),
                 'upload_date': info.get('upload_date', ''),
                 'duration': info.get('duration', 0),
                 'view_count': info.get('view_count', 0),
@@ -244,7 +221,36 @@ def get_video_info(video_url, source_type=None, source_name=None, source_url=Non
             return None
 
 
-def process_single_video(video_url, output_file, languages=None):
+def srt_filename(video_info):
+    """'<title> [<video_id>].srt', safe on every file system."""
+    title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', video_info.get('title') or '').strip(' .')[:80]
+    return f"{title} [{video_info['video_id']}].srt" if title else f"{video_info['video_id']}.srt"
+
+
+def save_video(video_info, output_file, srt_dir=None):
+    """Append one video to the CSV (widening an older file's header if needed) and optionally write its .srt."""
+    header, rows = [], None
+    if os.path.exists(output_file) and os.path.getsize(output_file) > 0:
+        with open(output_file, 'r', newline='', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            header = list(reader.fieldnames or [])
+            if any(key not in header for key in video_info):
+                rows = list(reader)
+    if not header or rows is not None:
+        header += [key for key in video_info if key not in header]
+        with open(output_file, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.DictWriter(f, fieldnames=header)
+            writer.writeheader()
+            writer.writerows(rows or [])
+    with open(output_file, 'a', newline='', encoding='utf-8') as f:
+        csv.DictWriter(f, fieldnames=header, restval='').writerow(video_info)
+    if srt_dir and video_info.get('transcript_srt'):
+        os.makedirs(srt_dir, exist_ok=True)
+        with open(os.path.join(srt_dir, srt_filename(video_info)), 'w', encoding='utf-8') as f:
+            f.write(video_info['transcript_srt'])
+
+
+def process_single_video(video_url, output_file, languages=None, srt_dir=None):
     """Process a single video."""
     video_id = extract_video_id(video_url)
     if not video_id:
@@ -266,20 +272,11 @@ def process_single_video(video_url, output_file, languages=None):
     video_info = get_video_info(video_url, languages=languages)
     
     if video_info:
-        # Write to CSV
-        file_exists = os.path.exists(output_file)
-        with open(output_file, 'a', newline='', encoding='utf-8') as f:
-            fieldnames = list(video_info.keys())
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
-            
-            if not file_exists or f.tell() == 0:
-                writer.writeheader()
-            
-            writer.writerow(video_info)
-            print(f"✓ Successfully processed: {video_info['title']}")
+        save_video(video_info, output_file, srt_dir)
+        print(f"✓ Successfully processed: {video_info['title']}")
 
 
-def process_playlist(playlist_url, output_file, languages=None):
+def process_playlist(playlist_url, output_file, languages=None, srt_dir=None):
     """Process all videos in a playlist."""
     print(f"Processing playlist: {playlist_url}")
     
@@ -313,9 +310,6 @@ def process_playlist(playlist_url, output_file, languages=None):
             processed_videos = set(row.get('video_id', '') for row in reader)
     
     # Process each video
-    file_exists = os.path.exists(output_file)
-    first_write = not file_exists
-    
     for i, video in enumerate(videos, 1):
         if not video:
             continue
@@ -337,20 +331,12 @@ def process_playlist(playlist_url, output_file, languages=None):
         )
         
         if video_info:
-            with open(output_file, 'a', newline='', encoding='utf-8') as f:
-                writer = csv.DictWriter(f, fieldnames=list(video_info.keys()))
-                
-                if first_write:
-                    writer.writeheader()
-                    first_write = False
-                
-                writer.writerow(video_info)
-                f.flush()
-                processed_videos.add(video_id)
-                print(f"  ✓ Successfully saved")
+            save_video(video_info, output_file, srt_dir)
+            processed_videos.add(video_id)
+            print(f"  ✓ Successfully saved")
 
 
-def process_channel(channel_url, output_file, mode='videos', languages=None):
+def process_channel(channel_url, output_file, mode='videos', languages=None, srt_dir=None):
     """Process all videos or all playlists from a channel."""
     if mode == 'videos':
         # Ensure we're on the videos tab
@@ -381,20 +367,20 @@ def process_channel(channel_url, output_file, mode='videos', languages=None):
             
             if mode == 'videos':
                 print(f"Found {len(entries)} videos")
-                process_channel_videos(entries, channel_url, output_file, languages=languages)
+                process_channel_videos(entries, channel_url, output_file, languages=languages, srt_dir=srt_dir)
             else:
                 print(f"Found {len(entries)} playlists")
                 for i, playlist in enumerate(entries, 1):
                     playlist_url = playlist.get('url')
                     playlist_title = playlist.get('title', 'Unknown Playlist')
                     print(f"\n[{i}/{len(entries)}] Processing playlist: {playlist_title}")
-                    process_playlist(playlist_url, output_file, languages=languages)
+                    process_playlist(playlist_url, output_file, languages=languages, srt_dir=srt_dir)
                     
         except Exception as e:
             print(f"Error processing channel: {str(e)}")
 
 
-def process_channel_videos(videos, channel_url, output_file, languages=None):
+def process_channel_videos(videos, channel_url, output_file, languages=None, srt_dir=None):
     """Process a list of video entries from a channel."""
     # Check for already processed videos
     processed_videos = set()
@@ -402,9 +388,6 @@ def process_channel_videos(videos, channel_url, output_file, languages=None):
         with open(output_file, 'r', encoding='utf-8') as f:
             reader = csv.DictReader(f)
             processed_videos = set(row.get('video_id', '') for row in reader)
-    
-    file_exists = os.path.exists(output_file)
-    first_write = not file_exists
     
     for i, video in enumerate(videos, 1):
         video_id = video.get('id')
@@ -423,17 +406,9 @@ def process_channel_videos(videos, channel_url, output_file, languages=None):
         )
         
         if video_info:
-            with open(output_file, 'a', newline='', encoding='utf-8') as f:
-                writer = csv.DictWriter(f, fieldnames=list(video_info.keys()))
-                
-                if first_write:
-                    writer.writeheader()
-                    first_write = False
-                
-                writer.writerow(video_info)
-                f.flush()
-                processed_videos.add(video_id)
-                print(f"  ✓ Successfully saved")
+            save_video(video_info, output_file, srt_dir)
+            processed_videos.add(video_id)
+            print(f"  ✓ Successfully saved")
 
 
 def detect_url_type(url):
@@ -467,7 +442,8 @@ def detect_url_type(url):
 @click.option('--url', '-u', required=True, help='YouTube URL (auto-detects type: video, playlist, channel, or channel playlists)')
 @click.option('--output', '-o', default='video_info.csv', help='Output CSV file (default: video_info.csv)')
 @click.option('--lang', '-l', 'languages', multiple=True, help='Preferred transcript language, repeatable in order of preference (default: en). Example: -l ar -l en')
-def main(url, output, languages):
+@click.option('--srt-dir', type=click.Path(file_okay=False), help='Also save each transcript as a timed .srt subtitle file in this folder')
+def main(url, output, languages, srt_dir):
     """
     Download YouTube content information and transcripts.
     
@@ -488,6 +464,8 @@ def main(url, output, languages):
     url_type = detect_url_type(url)
     print(f"Detected URL type: {url_type}")
     kwargs = {'languages': list(languages)} if languages else {}
+    if srt_dir:
+        kwargs['srt_dir'] = srt_dir
     
     if url_type == 'video':
         process_single_video(url, output, **kwargs)

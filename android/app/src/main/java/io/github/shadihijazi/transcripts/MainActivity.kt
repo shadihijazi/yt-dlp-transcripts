@@ -245,11 +245,20 @@ private fun JobScreen(job: Job, onBack: () -> Unit, open: (Video) -> Unit) {
     var videos by remember { mutableStateOf<List<Video>?>(null) }
     var query by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+    var confirmRefetch by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let { context.contentResolver.openOutputStream(it)?.use { out -> job.csv.inputStream().use { it.copyTo(out) } } }
+    }
+    val saveZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri?.let { context.contentResolver.openOutputStream(it)?.use { out -> job.writeSrtZip(out) } }
     }
     LaunchedEffect(job.id, run.done, run.running) { videos = withContext(Dispatchers.IO) { job.videos() } }
     val title = remember(videos) { videos?.let { Jobs.summarise(job).title } ?: job.url }
+    val busy = run.running && run.jobId == job.id
+    val withSrt = videos.orEmpty().count { it.srt.isNotBlank() }
+    val missingTimings = videos.orEmpty().count { it.transcript.isNotBlank() && it.srt.isBlank() }
+    val zipName = "${safeName(title).ifEmpty { job.id }} SRT.zip"
     val shown = videos.orEmpty().filter {
         query.isBlank() || it.title.contains(query, true) || it.transcript.contains(query, true)
     }
@@ -261,6 +270,20 @@ private fun JobScreen(job: Job, onBack: () -> Unit, open: (Video) -> Unit) {
         confirmButton = { TextButton(onClick = { Jobs.delete(job); onBack() }) { Text(stringResource(R.string.delete)) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
     )
+    if (confirmRefetch) AlertDialog(
+        onDismissRequest = { confirmRefetch = false },
+        title = { Text(stringResource(R.string.refetch_title)) },
+        text = { Text(stringResource(R.string.refetch_body)) },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmRefetch = false
+                val languages = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("languages", null) ?: job.languages
+                job.csv.delete()
+                Runner.start(context, Jobs.create(context, job.url, languages))
+            }) { Text(stringResource(R.string.refetch)) }
+        },
+        dismissButton = { TextButton(onClick = { confirmRefetch = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 
     Scaffold(topBar = {
         TopAppBar(
@@ -270,14 +293,20 @@ private fun JobScreen(job: Job, onBack: () -> Unit, open: (Video) -> Unit) {
                 IconButton(onClick = { Runner.start(context, job) }, enabled = !run.running) {
                     Icon(Icons.Default.Refresh, stringResource(R.string.update))
                 }
-                IconButton(onClick = { export.launch("transcripts-${job.id}.csv") }, enabled = job.csv.exists()) {
-                    Icon(Icons.Default.SaveAlt, stringResource(R.string.export_csv))
-                }
-                IconButton(onClick = { shareFile(context, job) }, enabled = job.csv.exists()) {
-                    Icon(Icons.Default.Share, stringResource(R.string.share))
-                }
-                IconButton(onClick = { confirmDelete = true }, enabled = !(run.running && run.jobId == job.id)) {
-                    Icon(Icons.Default.Delete, stringResource(R.string.delete))
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.more)) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    val hasCsv = job.csv.exists()
+                    MenuEntry(R.string.save_srt_zip, Icons.Default.FolderZip, withSrt > 0) { menu = false; saveZip.launch(zipName) }
+                    MenuEntry(R.string.share_srt_zip, Icons.Default.Share, withSrt > 0) {
+                        menu = false
+                        shareFile(context, shareCopy(context, zipName) { job.writeSrtZip(it) }, "application/zip")
+                    }
+                    HorizontalDivider()
+                    MenuEntry(R.string.export_csv, Icons.Default.SaveAlt, hasCsv) { menu = false; saveCsv.launch("transcripts-${job.id}.csv") }
+                    MenuEntry(R.string.share_csv, Icons.Default.Share, hasCsv) { menu = false; shareFile(context, job.csv, "text/csv") }
+                    HorizontalDivider()
+                    MenuEntry(R.string.refetch, Icons.Default.Sync, !run.running) { menu = false; confirmRefetch = true }
+                    MenuEntry(R.string.delete, Icons.Default.Delete, !busy) { menu = false; confirmDelete = true }
                 }
             },
         )
@@ -290,7 +319,12 @@ private fun JobScreen(job: Job, onBack: () -> Unit, open: (Video) -> Unit) {
                     label = { Text(stringResource(R.string.search)) }, modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (run.running && run.jobId == job.id) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (missingTimings > 0 && !busy) item {
+                Card(Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.missing_timings, missingTimings), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                }
+            }
             items(shown) { v ->
                 ListItem(
                     headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content)) },
@@ -308,63 +342,130 @@ private fun JobScreen(job: Job, onBack: () -> Unit, open: (Video) -> Unit) {
     }
 }
 
+@Composable
+private fun MenuEntry(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) }, enabled = enabled, onClick = onClick)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoScreen(video: Video, onBack: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    var timed by remember { mutableStateOf(prefs.getBoolean("timed", false)) }
     var showDescription by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val cues = remember(video) { video.cues() }
+    val hasSrt = video.srt.isNotBlank()
     val rtlAware = LocalTextStyle.current.copy(textDirection = TextDirection.Content)
+    val saveSrt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
+        uri?.let { context.contentResolver.openOutputStream(it)?.use { out -> out.write(video.srt.toByteArray()) } }
+    }
+    fun play(seconds: Long = 0) {
+        val url = if (seconds > 0) "${video.url}&t=${seconds}s" else video.url
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
 
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
             actions = {
-                IconButton(onClick = { clipboard.setText(AnnotatedString(video.transcript)) }, enabled = video.transcript.isNotBlank()) {
-                    Icon(Icons.Default.ContentCopy, stringResource(R.string.copy))
-                }
-                IconButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_SUBJECT, video.title)
-                        .putExtra(Intent.EXTRA_TEXT, "${video.title}\n${video.url}\n\n${video.transcript}")
-                    context.startActivity(Intent.createChooser(send, null))
-                }) { Icon(Icons.Default.Share, stringResource(R.string.share)) }
-                IconButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.url))) }) {
-                    Icon(Icons.Default.PlayCircle, stringResource(R.string.open_youtube))
+                IconButton(
+                    onClick = { clipboard.setText(AnnotatedString(if (timed && hasSrt) video.srt else video.transcript)) },
+                    enabled = video.transcript.isNotBlank(),
+                ) { Icon(Icons.Default.ContentCopy, stringResource(if (timed && hasSrt) R.string.copy_srt else R.string.copy)) }
+                IconButton(onClick = { play() }) { Icon(Icons.Default.PlayCircle, stringResource(R.string.open_youtube)) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.more)) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    MenuEntry(R.string.share_text, Icons.Default.Share, video.transcript.isNotBlank()) {
+                        menu = false
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, video.title)
+                            .putExtra(Intent.EXTRA_TEXT, "${video.title}\n${video.url}\n\n${video.transcript}")
+                        context.startActivity(Intent.createChooser(send, null))
+                    }
+                    MenuEntry(R.string.share_srt, Icons.Default.Subtitles, hasSrt) {
+                        menu = false
+                        shareFile(context, shareCopy(context, video.srtFileName) { it.write(video.srt.toByteArray()) }, "application/x-subrip")
+                    }
+                    MenuEntry(R.string.save_srt, Icons.Default.SaveAlt, hasSrt) { menu = false; saveSrt.launch(video.srtFileName) }
                 }
             },
         )
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            SelectionContainer { Text(video.title, style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content)) }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                listOf(video.channel, formatDate(video.uploadDate), formatDuration(video.duration),
-                    if (video.views > 0) stringResource(R.string.views, "%,d".format(video.views)) else "")
-                    .filter { it.isNotEmpty() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (video.description.isNotBlank()) {
-                TextButton(onClick = { showDescription = !showDescription }, contentPadding = PaddingValues(0.dp)) {
-                    Text(stringResource(if (showDescription) R.string.hide_description else R.string.show_description))
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
+            item {
+                SelectionContainer { Text(video.title, style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content)) }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    listOf(video.channel, formatDate(video.uploadDate), formatDuration(video.duration),
+                        if (video.views > 0) stringResource(R.string.views, "%,d".format(video.views)) else "")
+                        .filter { it.isNotEmpty() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (video.description.isNotBlank()) {
+                    TextButton(onClick = { showDescription = !showDescription }, contentPadding = PaddingValues(0.dp)) {
+                        Text(stringResource(if (showDescription) R.string.hide_description else R.string.show_description))
+                    }
+                    if (showDescription) SelectionContainer { Text(video.description, style = MaterialTheme.typography.bodySmall.merge(rtlAware)) }
                 }
-                if (showDescription) SelectionContainer { Text(video.description, style = MaterialTheme.typography.bodySmall.merge(rtlAware)) }
+                if (video.transcript.isNotBlank()) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        listOf(false to R.string.text_view, true to R.string.timed_view).forEachIndexed { i, (value, label) ->
+                            SegmentedButton(
+                                selected = timed == value,
+                                onClick = { timed = value; prefs.edit().putBoolean("timed", value).apply() },
+                                shape = SegmentedButtonDefaults.itemShape(i, 2),
+                            ) { Text(stringResource(label)) }
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            if (video.transcript.isBlank()) Text(stringResource(R.string.no_transcript_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else SelectionContainer { Text(video.transcript, style = MaterialTheme.typography.bodyLarge.merge(rtlAware)) }
+            when {
+                video.transcript.isBlank() -> item {
+                    Text(stringResource(R.string.no_transcript_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                !timed -> item {
+                    SelectionContainer { Text(video.transcript, style = MaterialTheme.typography.bodyLarge.merge(rtlAware)) }
+                }
+                cues.isEmpty() -> item {
+                    Text(stringResource(R.string.no_timings), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> items(cues) { cue ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                        Text(
+                            cue.label,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.width(72.dp).clickable { play(cue.start.toLong()) }.padding(top = 2.dp),
+                        )
+                        SelectionContainer(Modifier.weight(1f)) { Text(cue.text, style = MaterialTheme.typography.bodyLarge.merge(rtlAware)) }
+                    }
+                }
+            }
         }
     }
 }
 
-private fun shareFile(context: Context, job: Job) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", job.csv)
-    val send = Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM, uri)
+/** Writes a file into the app's share folder so it can be handed to another app. */
+private fun shareCopy(context: Context, name: String, write: (java.io.OutputStream) -> Unit): java.io.File {
+    val dir = java.io.File(context.cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+    return java.io.File(dir, name).also { f -> f.outputStream().use(write) }
+}
+
+private fun shareFile(context: Context, file: java.io.File, mime: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri(null, uri)
     context.startActivity(Intent.createChooser(send, null))
 }
+
+private fun safeName(text: String) = text.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim(' ', '.').take(80)
 
 private fun formatDate(yyyymmdd: String) =
     if (yyyymmdd.length == 8) "${yyyymmdd.substring(0, 4)}-${yyyymmdd.substring(4, 6)}-${yyyymmdd.substring(6)}" else yyyymmdd

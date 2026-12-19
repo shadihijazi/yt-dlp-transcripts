@@ -97,7 +97,7 @@ class TestGetVideoInfo:
         
         # Mock transcript API
         mock_transcript_api.return_value.fetch.return_value = [
-            MagicMock(text='Hello'), MagicMock(text='World')
+            MagicMock(text='Hello', start=0.0, duration=1.5), MagicMock(text='World', start=1.5, duration=2.0)
         ]
         
         result = get_video_info("https://www.youtube.com/watch?v=test_id")
@@ -144,6 +144,50 @@ class TestCaptionKeys:
         from yt_dlp_transcripts.core import _caption_keys
         available = {'en': [], 'ar': [], 'ar-SA': []}
         assert _caption_keys(available, ['ar', 'en']) == ['ar', 'ar-SA', 'en']
+
+
+class TestSrt:
+    """Timed cues and SubRip output"""
+
+    def test_cues_to_srt(self):
+        from yt_dlp_transcripts.core import cues_to_srt
+        srt = cues_to_srt([(0, 4, 'Hello'), (2.5, 3, ' world '), (3661.25, 0, 'later'), (9, 1, '  ')])
+        assert srt == ("1\n00:00:00,000 --> 00:00:02,500\nHello\n\n"
+                       "2\n00:00:02,500 --> 00:00:05,500\nworld\n\n"
+                       "3\n01:01:01,250 --> 01:01:03,250\nlater\n")
+
+    def test_parse_json3(self):
+        from yt_dlp_transcripts.core import _parse_captions
+        content = '{"events": [{"tStartMs": 1200, "dDurationMs": 800, "segs": [{"utf8": "مرحبا"}, {"utf8": " بكم"}]}, {"tStartMs": 2000, "segs": [{"utf8": "\\n"}]}]}'
+        assert _parse_captions(content, 'json3') == [(1.2, 0.8, 'مرحبا بكم')]
+
+    def test_parse_srv1_and_srv3(self):
+        from yt_dlp_transcripts.core import _parse_captions
+        srv1 = '<transcript><text start="1.5" dur="2">it&amp;#39;s here</text></transcript>'
+        assert _parse_captions(srv1, 'srv1') == [(1.5, 2.0, "it's here")]
+        srv3 = '<timedtext format="3"><body><p t="500" d="1000"><s>one</s><s> two</s></p></body></timedtext>'
+        assert _parse_captions(srv3, 'srv3') == [(0.5, 1.0, 'one two')]
+
+    def test_video_info_has_srt(self):
+        with patch('yt_dlp_transcripts.core.yt_dlp.YoutubeDL') as ydl, \
+             patch('yt_dlp_transcripts.core.YouTubeTranscriptApi') as api:
+            ydl.return_value.__enter__.return_value.extract_info.return_value = {'id': 'abc'}
+            api.return_value.fetch.return_value = [MagicMock(text='Hi', start=1.0, duration=2.0)]
+            info = get_video_info('https://youtu.be/abc')
+        assert info['transcript'] == 'Hi'
+        assert info['transcript_srt'] == '1\n00:00:01,000 --> 00:00:03,000\nHi\n'
+
+    def test_save_video_widens_old_csv_and_writes_srt(self, tmp_path):
+        import csv
+        from yt_dlp_transcripts.core import save_video
+        out = tmp_path / 'old.csv'
+        out.write_text('video_id,title,transcript\r\nold1,Old,text\r\n', encoding='utf-8')
+        save_video({'video_id': 'new1', 'title': 'A/B: test?', 'transcript': 'x',
+                    'transcript_srt': '1\n00:00:00,000 --> 00:00:01,000\nx\n'}, str(out), str(tmp_path / 'srt'))
+        rows = list(csv.DictReader(open(out, encoding='utf-8')))
+        assert [r['video_id'] for r in rows] == ['old1', 'new1']
+        assert rows[0]['transcript_srt'] == '' and rows[1]['transcript_srt'].startswith('1\n')
+        assert (tmp_path / 'srt' / 'A_B_ test_ [new1].srt').exists()
 
 
 class TestCLI:
@@ -206,6 +250,12 @@ class TestCLI:
         runner = CliRunner()
         runner.invoke(main, ['-u', 'https://youtu.be/abcdefghijk', '-o', 'x.csv', '-l', 'ar', '-l', 'en'])
         mock_process.assert_called_once_with('https://youtu.be/abcdefghijk', 'x.csv', languages=['ar', 'en'])
+
+    @patch('yt_dlp_transcripts.core.process_playlist')
+    def test_cli_srt_dir(self, mock_process):
+        runner = CliRunner()
+        runner.invoke(main, ['-u', 'https://www.youtube.com/playlist?list=PL1', '-o', 'p.csv', '--srt-dir', 'subs'])
+        mock_process.assert_called_once_with('https://www.youtube.com/playlist?list=PL1', 'p.csv', srt_dir='subs')
 
     def test_cli_unknown_url(self):
         runner = CliRunner()
